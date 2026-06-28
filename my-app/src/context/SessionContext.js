@@ -25,6 +25,7 @@ import {
 } from '../services/backgroundTasks';
 import { initDriveService, teardownDriveService } from '../services/BackgroundService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { VEHICLE_ID_KEY } from '../data/countries';
 
 // ─── State Shape ──────────────────────────────────────────────────────────────
 const INITIAL_STATE = {
@@ -144,6 +145,16 @@ export function SessionProvider({ children }) {
   const [session, dispatch] = useReducer(sessionReducer, INITIAL_STATE);
   const tickRef    = useRef(null);
   const appState   = useRef(AppState.currentState);
+
+  // ── Load registered vehicle ID + saved language on boot ──────────────────
+  useEffect(() => {
+    AsyncStorage.multiGet([VEHICLE_ID_KEY, 'saarthi:lang'])
+      .then(([[, vehicleId], [, lang]]) => {
+        if (vehicleId) dispatch({ type: Actions.SET_VEHICLE_ID, payload: { vehicleId } });
+        if (lang)      dispatch({ type: Actions.SET_LANGUAGE,   payload: { lang } });
+      })
+      .catch(() => {});
+  }, []);
 
   // ── Foreground tick (UI only) ──────────────────────────────────────────────
   const startDriveTimer = useCallback(async ({ sessionId, vehicleId, nextCheckinAt, lang }) => {

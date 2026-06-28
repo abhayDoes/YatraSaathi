@@ -62,17 +62,10 @@ try {
 }
 
 // ─── Persistent Foreground Notification ───────────────────────────────────────
-// Required on Android 14+ to prevent the OS from killing background services.
+// Shows a sticky notification so the user can see the drive is active.
+// setNotificationHandler is set once in App.js — not repeated here.
 async function showDriveNotification(label = 'Drive active') {
   try {
-    await Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowAlert: false,
-        shouldPlaySound: false,
-        shouldSetBadge:  false,
-      }),
-    });
-
     await Notifications.scheduleNotificationAsync({
       identifier: 'saarthi-drive-service',
       content: {

@@ -1,7 +1,13 @@
-import { Audio } from 'expo-av';
+import {
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  RecordingPresets,
+  AudioModule,
+} from 'expo-audio';
 
 // ─── Audio Service ────────────────────────────────────────────────────────────
-// Thin wrapper around expo-av. Handles permissions, recording lifecycle,
+// Thin wrapper around expo-audio (SDK 54+ API).
+// Handles permissions, recording lifecycle,
 // and surfaces clean errors instead of raw expo exceptions.
 
 let _recordingInstance = null;
@@ -13,27 +19,29 @@ let _recordingStartTime = null;
 export async function startRecording() {
   // Clean up any stale instance
   if (_recordingInstance) {
-    try { await _recordingInstance.stopAndUnloadAsync(); } catch (_) {}
+    try { await _recordingInstance.stop(); } catch (_) {}
     _recordingInstance = null;
   }
 
   // Request mic permission (no-ops if already granted)
-  const { status } = await Audio.requestPermissionsAsync();
-  if (status !== 'granted') {
+  const { granted, status } = await requestRecordingPermissionsAsync();
+  if (!granted) {
     throw new Error('Microphone permission denied. Please enable it in Settings.');
   }
 
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS:         true,
-    playsInSilentModeIOS:       true,
-    shouldDuckAndroid:          true,
-    playThroughEarpieceAndroid: false,
+  // Configure audio mode for recording
+  await setAudioModeAsync({
+    allowsRecording:          true,
+    playsInSilentMode:        true,
+    shouldRouteThroughEarpiece: false,
   });
 
-  const { recording } = await Audio.Recording.createAsync(
-    Audio.RecordingOptionsPresets.HIGH_QUALITY,
-  );
-  _recordingInstance = recording;
+  // Create recorder with HIGH_QUALITY preset and prepare it
+  const recorder = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+  await recorder.prepareToRecordAsync();
+  recorder.record();
+
+  _recordingInstance = recorder;
   _recordingStartTime = Date.now();
   console.log('[Saarthi] Recording started');
   return _recordingStartTime;
@@ -51,13 +59,15 @@ export async function stopRecording(questionEndTimestamp) {
 
   const latencyMs = Date.now() - (questionEndTimestamp || _recordingStartTime || Date.now());
 
+  let uri = null;
   try {
-    await _recordingInstance.stopAndUnloadAsync();
+    await _recordingInstance.stop();
+    // In expo-audio SDK 54+, the URI is on the recorder instance, not returned by stop()
+    uri = _recordingInstance.uri;
   } catch (e) {
-    console.warn('[Saarthi] stopAndUnloadAsync failed:', e.message);
+    console.warn('[Saarthi] stop failed:', e.message);
   }
 
-  const uri = _recordingInstance.getURI();
   console.log('[Saarthi] Recording stopped, URI:', uri);
   _recordingInstance = null;
   _recordingStartTime = null;
@@ -68,7 +78,7 @@ export async function stopRecording(questionEndTimestamp) {
 /** Cancel and discard any in-progress recording. */
 export async function cancelRecording() {
   if (_recordingInstance) {
-    try { await _recordingInstance.stopAndUnloadAsync(); } catch (_) {}
+    try { await _recordingInstance.stop(); } catch (_) {}
     _recordingInstance = null;
     _recordingStartTime = null;
   }

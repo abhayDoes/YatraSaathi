@@ -21,7 +21,7 @@ function getDevBaseUrl() {
   }
 
   // Hardcoded fallback — edit this if your WiFi IP is different
-  const MANUAL_IP = '10.110.153.53';  // PC WiFi IP — update if network changes
+  const MANUAL_IP = '10.110.153.85';  // PC WiFi IP — update if network changes
   console.warn('[Saarthi] Could not auto-detect IP, using fallback:', MANUAL_IP);
   return `http://${MANUAL_IP}:8000`;
 }
@@ -141,4 +141,47 @@ export function updateWSPosition(ws, lat, lng) {
   if (ws?.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ lat, lng }));
   }
+}
+
+// ── Parivahan vehicle lookup ──────────────────────────────────────────────────
+
+/** Look up an Indian vehicle plate via the Parivahan proxy. */
+export async function lookupVehicle(plate) {
+  const { data } = await client.get('/parivahan/lookup', { params: { plate } });
+  return data;
+}
+
+// ── SOS logging ───────────────────────────────────────────────────────────────
+
+/** Log an SOS event (crash or high-fatigue trigger). */
+export async function logSosEvent(payload) {
+  const { data } = await client.post('/sos/log', payload).catch(() => ({ data: {} }));
+  return data;
+}
+
+/** Trigger a proxy SOS on behalf of a bystander. Returns { status, id, contact }. */
+export async function triggerBystanderSOS(payload) {
+  const { data } = await client.post('/sos/bystander', payload);
+  return data;
+}
+
+/**
+ * Submit an accident report with other vehicle details.
+ * Returns { status, id, report }.
+ */
+export async function submitAccidentReport(payload) {
+  const { data } = await client.post('/accident/report', payload);
+  return data;
+}
+
+/**
+ * Register the victim's emergency contact on the server, keyed by their vehicle plate.
+ * Called when the driver saves their contact in SOSScreen so bystanders can reach it.
+ */
+export async function registerEmergencyContact(vehicleId, phone, name) {
+  await client.post('/sos/register_contact', {
+    vehicle_id:    vehicleId,
+    contact_phone: phone,
+    contact_name:  name ?? null,
+  }).catch(() => {});
 }

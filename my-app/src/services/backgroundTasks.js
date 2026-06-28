@@ -10,14 +10,16 @@
  *     persist the session start timestamp and recompute on every render.
  *     This survives process kills completely.
  */
-import * as TaskManager from 'expo-task-manager';
-import * as Location from 'expo-location';
-import * as Notifications from 'expo-notifications';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { pushLocation } from './api';
+import * as TaskManager    from 'expo-task-manager';
+import * as BackgroundFetch from 'expo-background-fetch';
+import * as Location        from 'expo-location';
+import * as Notifications   from 'expo-notifications';
+import AsyncStorage         from '@react-native-async-storage/async-storage';
+import { pushLocation }     from './api';
 
 // ─── Task Names (string constants shared between registration & usage) ─────────
-export const TASK_BG_LOCATION  = 'saarthi-bg-location';
+export const TASK_BG_LOCATION = 'saarthi-bg-location';
+export const TASK_BG_FETCH    = 'saarthi-bg-fetch';
 
 // ─── Keys stored in AsyncStorage ──────────────────────────────────────────────
 export const KEYS = {
@@ -112,6 +114,7 @@ export async function clearSessionMeta() {
 /** Schedule a local notification for the next voice check-in. */
 export async function scheduleCheckinNotification(delayMs) {
   await Notifications.cancelAllScheduledNotificationsAsync();
+  const delaySec = Math.max(1, Math.ceil(delayMs / 1000));
   await Notifications.scheduleNotificationAsync({
     content: {
       title: 'Saarthi Check-in 🎙',
@@ -119,11 +122,64 @@ export async function scheduleCheckinNotification(delayMs) {
       sound: true,
       data:  { screen: 'Checkin' },
     },
-    trigger: { seconds: Math.ceil(delayMs / 1000) },
+    trigger: delayMs <= 0
+      ? null  // fire immediately
+      : {
+          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+          seconds: delaySec,
+          repeats: false,
+        },
   });
 }
 
 /** Cancel any pending check-in notification. */
 export async function cancelCheckinNotification() {
   await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
+// ─── Background Fetch Task ────────────────────────────────────────────────────
+// Fires periodically (min 15 min on iOS, ~1–5 min on Android) even when the
+// app is completely backgrounded. Checks if a check-in notification is overdue
+// and re-fires it so the driver is never silently left without a prompt.
+try {
+  TaskManager.defineTask(TASK_BG_FETCH, async () => {
+    try {
+      const sessionId = await AsyncStorage.getItem(KEYS.SESSION_ID);
+      if (!sessionId) return BackgroundFetch.BackgroundFetchResult.NoData;
+
+      const raw = await AsyncStorage.getItem(KEYS.NEXT_CHECKIN_AT);
+      if (!raw) return BackgroundFetch.BackgroundFetchResult.NoData;
+
+      // stored as either epoch-ms string or ISO string
+      const due = Number(raw) || new Date(raw).getTime();
+      if (Date.now() >= due) {
+        await scheduleCheckinNotification(0);  // fire immediately
+        return BackgroundFetch.BackgroundFetchResult.NewData;
+      }
+      return BackgroundFetch.BackgroundFetchResult.NoData;
+    } catch {
+      return BackgroundFetch.BackgroundFetchResult.Failed;
+    }
+  });
+} catch (_) {
+  console.warn('[Saarthi] Background fetch task definition failed (Expo Go).');
+}
+
+/**
+ * Register the background fetch task once at app startup.
+ * Safe to call multiple times — skips if already registered.
+ */
+export async function registerBackgroundFetch() {
+  try {
+    const isRegistered = await TaskManager.isTaskRegisteredAsync(TASK_BG_FETCH);
+    if (!isRegistered) {
+      await BackgroundFetch.registerTaskAsync(TASK_BG_FETCH, {
+        minimumInterval: 60 * 15, // 15 minutes (iOS minimum)
+        stopOnTerminate: false,   // keep alive after app swipe-away
+        startOnBoot:     true,    // resume after device reboot
+      });
+    }
+  } catch (e) {
+    console.warn('[Saarthi] Background fetch registration failed:', e.message);
+  }
 }
